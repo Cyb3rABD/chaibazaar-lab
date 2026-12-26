@@ -7,8 +7,8 @@
 
 Built by **[ExploiitLab](https://www.youtube.com/@ExploiitLab)** — I learn the
 HTB CPTS path and teach it in easy Hinglish on YouTube. This lab is the hands-on
-companion to the "Pentesting ka poora process" lesson: you *watch* the 8 stages,
-then you *do* them here yourself.
+companion to the first lessons: you *watch* a pentest of ChaiBazaar, then you *do*
+it here yourself.
 
 No real target. No HTB/THM content. No flags from any real platform. Just the
 same boring mistakes real companies actually make, wired into one small app.
@@ -30,6 +30,30 @@ A full, tiny engagement from recon to root, in the order a real pentest runs:
 
 Two flags prove your progress: a **user flag** (after the web foothold) and a
 **root flag** (after you escalate).
+
+### Then test it again, knowing more
+
+The same company, tested with a login and then with the source code. The rules
+and the test logins are in **[engagement/three-boxes.md](engagement/three-boxes.md)**.
+
+| Round | You get | The mistake you find |
+|---|---|---|
+| Black box | Only the address | Everything in the table above |
+| Grey box | Test logins and a page list | Another customer's order (IDOR); a manager page that is hidden but not protected |
+| White box | The source code | A secret 100% coupon that was never removed |
+
+This adds three more flags.
+
+### Which lesson goes with which part
+
+| Lesson | Do this here |
+|---|---|
+| Day 2: the 8 stages | The black box round, from recon to root |
+| Day 3: black, grey and white box | All three rounds in [three-boxes.md](engagement/three-boxes.md) |
+| Day 4: law and permission | Read the [sample permission letter](engagement/permission-letter.md) and answer its four questions |
+
+[Day 1](https://youtu.be/POWiVb5_u1A) is on the channel. The others are being
+added there.
 
 ---
 
@@ -53,9 +77,23 @@ In Docker you get the **full** lab, including the real privilege-escalation step
 python3 app/server.py
 ```
 
-Needs only Python 3.8+ and the standard library — nothing to install. This runs
-the website and the web foothold (stages 1–5). The root escalation (stage 6)
-needs the Docker version, because it is an operating-system step.
+Needs only Python 3.8+ and the standard library — nothing to install. It listens
+on `127.0.0.1` only. This runs the website and the web foothold (stages 1–5) on
+Linux or macOS; on Windows the upload does not run commands. The root escalation
+(stage 6) needs the Docker version, because it is an operating-system step.
+
+Commands you upload here run **as you, on your own computer**. Use Docker or a
+virtual machine if you want them kept apart.
+
+> **Did you download this before 27 December 2026?** Update it. The first version
+> listened on every network interface in this mode, so others on your network
+> could have reached it. Docker was not affected.
+
+### Check that the lab works
+
+```bash
+python -m unittest discover -s tests
+```
 
 ---
 

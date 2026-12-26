@@ -14,6 +14,12 @@ The deliberate weaknesses taught here:
   4. Unrestricted file upload -> command execution:   /admin (upload)
   5. A database password stored in plaintext:         data/config/db.conf
   6. Password reuse  (the DB password also unlocks a higher-privilege user)
+  7. Orders open for the wrong customer (IDOR):       /order/<number>
+  8. A manager page that is hidden, not protected:    /manager
+  9. A secret 100% coupon left in the source code:    /cart
+
+Numbers 1-6 can be found from outside. 7 and 8 need a login from the client,
+and 9 needs the source code. See engagement/three-boxes.md.
 
 None of these are clever. They are the boring mistakes real companies make.
 """
@@ -27,7 +33,10 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-HOST = os.environ.get("CHAI_HOST", "0.0.0.0")
+# Localhost unless told otherwise: this app runs commands for whoever logs in.
+# The Dockerfile sets 0.0.0.0 inside the container, and docker-compose.yml then
+# publishes the port on 127.0.0.1 only.
+HOST = os.environ.get("CHAI_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CHAI_PORT", "8080"))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,6 +49,24 @@ SESSIONS = set()
 # The one valid admin login. Weak on purpose.
 ADMIN_USER = "rahul.sharma"
 ADMIN_PASS = "Chai@123"
+
+# Test accounts the client hands over for a grey box test: two customers with the
+# SAME role (needed to test order access) and one staff member. None is a manager.
+ACCOUNTS = {
+    "asha.verma": {"password": "asha-test-1", "name": "Asha Verma", "role": "customer"},
+    "dev.patel": {"password": "dev-test-2", "name": "Dev Patel", "role": "customer"},
+    "imran.qureshi": {"password": "staff-test-3", "name": "Imran Qureshi", "role": "staff"},
+}
+USER_SESSIONS = {}  # cookie value -> username
+
+ORDERS = {
+    501: {"owner": "asha.verma", "item": "Masala Chai Mix x 2", "total": 480,
+          "address": "12 Example Street, Pune", "note": "Please ring the bell."},
+    502: {"owner": "dev.patel", "item": "Darjeeling First Flush x 1", "total": 420,
+          "address": "7 Sample Road, Nagpur", "note": "EXPLOIITLAB{0rd3r_502_1s_n0t_y0urs}"},
+}
+
+CART_TOTAL = 480
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -62,7 +89,7 @@ PAGE = """<!doctype html>
 <body>
 <header><b>&#9749; ChaiBazaar</b> &nbsp;<span class="muted">India's cosy online chai store (practice target)</span>
 <nav style="margin-top:10px">
- <a href="/">Home</a><a href="/shop">Shop</a><a href="/team">Our Team</a><a href="/careers">Careers</a>
+ <a href="/">Home</a><a href="/shop">Shop</a><a href="/cart">Cart</a><a href="/orders">My orders</a><a href="/team">Our Team</a><a href="/careers">Careers</a>
 </nav></header>
 <main>{body}</main>
 </body></html>"""
@@ -109,6 +136,9 @@ class Chai(BaseHTTPRequestHandler):
     def logged_in(self):
         return self.cookies().get("session", "") in SESSIONS
 
+    def current_user(self):
+        return USER_SESSIONS.get(self.cookies().get("cb_user", ""))
+
     def log_message(self, fmt, *args):  # quieter console
         sys.stderr.write("  [chaibazaar] %s - %s\n" % (self.address_string(), fmt % args))
 
@@ -131,6 +161,16 @@ class Chai(BaseHTTPRequestHandler):
             return self.page_team()
         if path == "/careers":
             return self.page_careers()
+        if path == "/login":
+            return self.page_user_login()
+        if path == "/orders":
+            return self.page_orders()
+        if path.startswith("/order/"):
+            return self.page_order(path[len("/order/"):])
+        if path == "/manager":
+            return self.page_manager()
+        if path == "/cart":
+            return self.page_cart()
         if path == "/old-admin":
             return self.page_login()
         if path == "/admin":
@@ -149,6 +189,10 @@ class Chai(BaseHTTPRequestHandler):
             return self.handle_login()
         if path == "/admin/upload":
             return self.handle_upload()
+        if path == "/login":
+            return self.handle_user_login()
+        if path == "/cart":
+            return self.handle_coupon()
         return self.send_html(render("405", "<div class='card'>Method not allowed.</div>"), code=405)
 
     # -- pages -----------------------------------------------------------
@@ -201,6 +245,102 @@ class Chai(BaseHTTPRequestHandler):
      (WordPress) before you ever touch the server.</small></p>
 </div>"""
         self.send_html(render("Careers", body))
+
+    # -- customer and staff area (for the grey box and white box rounds) --
+    def form(self):
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        data = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+        return {k: v[0].strip() for k, v in data.items()}
+
+    def page_user_login(self, msg=""):
+        note = ("<p class='warn'>%s</p>" % html.escape(msg)) if msg else ""
+        self.send_html(render("Login", """
+<div class="card">
+  <h2>Customer and staff login</h2>
+  %s
+  <form method="post" action="/login">
+    <p><input name="username" placeholder="username" autocomplete="off"></p>
+    <p><input name="password" type="password" placeholder="password"></p>
+    <p><button type="submit">Log in</button></p>
+  </form>
+</div>""" % note))
+
+    def handle_user_login(self):
+        data = self.form()
+        user = data.get("username", "")
+        account = ACCOUNTS.get(user)
+        if not account or account["password"] != data.get("password", ""):
+            return self.page_user_login("Invalid username or password.")
+        sid = uuid.uuid4().hex
+        USER_SESSIONS[sid] = user
+        self.send_html(render("OK", "<div class='card'>Welcome, %s. <a href='/orders'>Your page &rarr;</a></div>"
+                              % html.escape(account["name"])),
+                       extra_headers={"Set-Cookie": "cb_user=%s; Path=/" % sid})
+
+    def page_orders(self):
+        user = self.current_user()
+        if not user:
+            return self.page_user_login("Please log in first.")
+        if ACCOUNTS[user]["role"] == "staff":
+            return self.send_html(render("Staff desk", """
+<div class="card"><h2>Staff desk</h2>
+  <p>No open tickets today.</p>
+  <p class="muted"><small>Sales reports are for managers only, so they are not in your menu.</small></p>
+</div>"""))
+        rows = "".join("<div class='card'><a href='/order/%d'>Order %d</a> &nbsp; <span class='muted'>%s</span></div>"
+                       % (n, n, html.escape(o["item"])) for n, o in ORDERS.items() if o["owner"] == user)
+        self.send_html(render("My orders", "<h2>My orders</h2>" + rows))
+
+    def page_order(self, number):
+        if not self.current_user():
+            return self.page_user_login("Please log in first.")
+        order = ORDERS.get(int(number)) if number.isascii() and number.isdigit() and len(number) < 10 else None
+        if not order:
+            return self.send_html(render("404", "<div class='card'>No such order.</div>"), code=404)
+        # MISTAKE #7 (IDOR): we check that somebody is logged in, but never that
+        # this order belongs to them. Changing 501 to 502 in the address is enough.
+        self.send_html(render("Order", """
+<div class="card"><h2>Order %s</h2>
+  <p><b>%s</b><br>%s &mdash; &#8377;%d</p>
+  <p class="muted">Deliver to: %s</p>
+  <p class="muted">Note: %s</p>
+</div>""" % (html.escape(number), html.escape(ACCOUNTS[order["owner"]]["name"]), html.escape(order["item"]),
+             order["total"], html.escape(order["address"]), html.escape(order["note"]))))
+
+    def page_manager(self):
+        if not self.current_user():
+            return self.page_user_login("Please log in first.")
+        # MISTAKE #8 (broken access control): the link is hidden from everyone who
+        # is not a manager, but the page itself never checks the role.
+        self.send_html(render("Manager", """
+<div class="card"><h2>Manager: sales report</h2>
+  <p>Orders this month: 2 &nbsp; Sales: &#8377;900</p>
+  <p class="muted">EXPLOIITLAB{h1dd3n_1s_n0t_pr0t3ct3d}</p>
+</div>"""))
+
+    def page_cart(self, msg="", total=CART_TOTAL):
+        note = "<p class='muted'>%s</p>" % msg if msg else ""
+        self.send_html(render("Cart", """
+<div class="card"><h2>Your cart</h2>
+  <p>Masala Chai Mix x 2</p>
+  <p><b>To pay: &#8377;%d</b></p>
+  %s
+  <form method="post" action="/cart">
+    <input name="coupon" placeholder="coupon (try CHAI10)" autocomplete="off">
+    <button type="submit">Apply</button>
+  </form>
+  <p class="muted"><small>No real payment here. Nothing is ever charged.</small></p>
+</div>""" % (total, note)))
+
+    def handle_coupon(self):
+        code = self.form().get("coupon", "").upper()
+        if code == "CHAI10":
+            return self.page_cart("10% off applied.", CART_TOTAL * 90 // 100)
+        # MISTAKE #9: "for the boss's friends, remove after launch". Nobody outside
+        # can see this line, so only a white box test is likely to find it.
+        if code == "BOSS100":
+            return self.page_cart("100% off applied. EXPLOIITLAB{c0up0n_l3ft_1n_th3_c0d3}", 0)
+        self.page_cart("This coupon does not exist.")
 
     def page_login(self, msg=""):
         note = ("<p class='warn'>%s</p>" % html.escape(msg)) if msg else ""

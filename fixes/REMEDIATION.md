@@ -46,6 +46,33 @@ service user), and **rotate** any secret that was ever exposed.
 secret must not grant OS/root access. Use SSH keys instead of passwords for admin
 login, and least privilege everywhere so a foothold stays a foothold.
 
+### 7. Orders open for the wrong customer (IDOR)
+**Problem:** the page checks that *someone* is logged in, not that the order is theirs.
+**Fix:** check ownership on the server for every order, and answer "not found" for
+an order that belongs to someone else. Hard-to-guess order numbers help, but do
+not replace the check.
+
+```python
+if not order or order["owner"] != user:
+    return not_found()
+```
+
+### 8. Manager page hidden, not protected (`/manager`)
+**Problem:** the link is missing from the menu, but the page opens for any login.
+**Fix:** check the role on the server, in the page itself, and refuse by default.
+Hiding a link is design, not security.
+
+```python
+if ACCOUNTS[user]["role"] != "manager":
+    return forbidden()
+```
+
+### 9. Secret coupon in the code (`BOSS100`)
+**Problem:** a 100% discount was left in the source, with no limit and no expiry.
+**Fix:** keep coupons in the database with a limit, an expiry date and a record of
+who created them. Review code for leftovers before release, and set an alert for
+orders that cost nothing.
+
 ---
 
 **One habit fixes most of this:** least privilege + unique secrets + never trust
