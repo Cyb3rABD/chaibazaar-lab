@@ -1,0 +1,4 @@
+app/data/uploads/*
+!app/data/uploads/.gitkeep
+__pycache__/
+*.pyc

@@ -1,0 +1,11 @@
+# ChaiBazaar practice lab. Start with:  docker compose up --build
+# The port is bound to 127.0.0.1 ONLY, so the vulnerable app is never exposed
+# to your network or the internet. Keep it that way.
+services:
+  chaibazaar:
+    build: .
+    image: exploiitlab/chaibazaar:1.0
+    container_name: chaibazaar
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
