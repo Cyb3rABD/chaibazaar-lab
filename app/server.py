@@ -84,7 +84,7 @@ PAGE = """<!doctype html>
  button{{background:#c97b3c;color:#160d05;font-weight:700;cursor:pointer;border:none}}
  code,pre{{background:#000;color:#9cff9c;padding:2px 6px;border-radius:5px}}
  pre{{padding:14px;overflow:auto;white-space:pre-wrap}}
- .warn{{color:#ff8a8a}} .muted{{color:#b79b82}}
+ main a{{color:#ffbf7a}} .warn{{color:#ff8a8a}} .muted{{color:#b79b82}}
 </style></head>
 <body>
 <header><b>&#9749; ChaiBazaar</b> &nbsp;<span class="muted">India's cosy online chai store (practice target)</span>
